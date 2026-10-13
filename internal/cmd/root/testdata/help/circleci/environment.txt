@@ -33,6 +33,10 @@ paging entirely.
 `TZ`: the time zone timestamps are shown in (for example `Europe/London`). Unset, the
 system zone is used. JSON output is always in UTC.
 
+`LC_ALL`, `LC_TIME`, `LANG`: determine the locale, which selects between a 12-hour and a
+24-hour clock where `circleci` prints a time of day (for example the `circleci run watch` table).
+The usual POSIX precedence applies: `LC_ALL` overrides `LC_TIME`, which overrides `LANG`.
+
 `CIRCLE_NO_TELEMETRY`: set to any value to disable telemetry.
 
 `NO_ANALYTICS`: set to any value to disable telemetry.
