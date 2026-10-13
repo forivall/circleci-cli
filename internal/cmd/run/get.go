@@ -210,6 +210,10 @@ type workflowOutput struct {
 	// presence is itself the signal that a rerun is possible.
 	RerunCommand string      `json:"rerun_command,omitempty"`
 	Jobs         []jobOutput `json:"jobs"`
+
+	// Raw timings behind Duration, for the watch table.
+	createdAt time.Time
+	endedAt   *time.Time
 }
 
 type jobOutput struct {
@@ -219,6 +223,9 @@ type jobOutput struct {
 	Outcome        string    `json:"outcome,omitempty"`
 	CurrentOutcome string    `json:"current_outcome,omitempty"`
 	Type           string    `json:"type,omitempty"`
+
+	startedAt *time.Time
+	endedAt   *time.Time
 }
 
 // failed reports whether the job ended in failure; see WorkflowJobV3.Failed.
@@ -934,6 +941,8 @@ func buildOutput(r *apiclient.RunV3, workflows []apiclient.WorkflowV3, wfJobs []
 				Outcome:        j.Outcome,
 				CurrentOutcome: j.CurrentOutcome,
 				Type:           j.Type,
+				startedAt:      j.StartedAt,
+				endedAt:        j.EndedAt,
 			})
 		}
 		var dur string
@@ -953,6 +962,8 @@ func buildOutput(r *apiclient.RunV3, workflows []apiclient.WorkflowV3, wfJobs []
 			Duration:       dur,
 			RerunCommand:   rerun,
 			Jobs:           jobs,
+			createdAt:      w.CreatedAt,
+			endedAt:        w.EndedAt,
 		}
 	}
 
