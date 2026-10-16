@@ -228,6 +228,8 @@ type jobOutput struct {
 
 	startedAt *time.Time
 	endedAt   *time.Time
+	runsDone  int
+	runsTotal int
 }
 
 // failed reports whether the job ended in failure; see WorkflowJobV3.Failed.
