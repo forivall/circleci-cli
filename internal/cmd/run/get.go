@@ -230,6 +230,7 @@ type jobOutput struct {
 	endedAt   *time.Time
 	runsDone  int
 	runsTotal int
+	steps     []ui.RunWatchStep
 }
 
 // failed reports whether the job ended in failure; see WorkflowJobV3.Failed.
