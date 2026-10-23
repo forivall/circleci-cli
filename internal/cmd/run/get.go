@@ -1042,7 +1042,7 @@ func deriveDisplayStatus(r runGetOutput) string {
 	}
 	allHeldOrEnded := true
 	anyHeld := false
-	for _, wf := range r.Workflows {
+	for _, wf := range latestWorkflows {
 		if wf.Phase == apiclient.PhaseHeld {
 			anyHeld = true
 		} else if wf.Phase != "ended" {
