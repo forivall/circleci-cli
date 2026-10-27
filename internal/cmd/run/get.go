@@ -691,6 +691,7 @@ func workflowItems(client *apiclient.Client) func(context.Context, uuid.UUID) ([
 			items[i] = ui.RunGetItem{
 				ID:    w.ID,
 				Icon:  apiclient.PhaseOutcomeSymbol(w.Phase, w.Outcome, w.CurrentOutcome),
+				Fail:  apiclient.PhaseFailed(w.Phase, w.Outcome, w.CurrentOutcome),
 				Label: w.Name,
 			}
 		}
@@ -711,6 +712,7 @@ func jobItems(client *apiclient.Client) func(context.Context, uuid.UUID) ([]ui.R
 			items[i] = ui.RunGetItem{
 				ID:      j.ID,
 				Icon:    apiclient.PhaseOutcomeSymbol(j.Phase, j.Outcome, j.CurrentOutcome),
+				Fail:    apiclient.PhaseFailed(j.Phase, j.Outcome, j.CurrentOutcome),
 				Label:   j.Name,
 				Pending: pendingJobStatus(j),
 			}

@@ -85,6 +85,7 @@ var runGetHelpMarkdown = `# Keyboard shortcuts
 | ` + "`↑` / `↓`" + ` (or ` + "`k` / `j`" + `) | Move the cursor up / down |
 | ` + "`PgUp` / `PgDn`" + ` | Jump a page at a time |
 | ` + "`g` / `G`" + ` | Jump to the first / last item |
+| ` + "`f`" + ` | Jump to the next failed item |
 | ` + "`enter`" + ` | Open the highlighted item |
 | ` + "`r`" + ` | Refresh the current data |
 | ` + "`esc`" + ` | Return to the previous picker |
@@ -240,6 +241,7 @@ const (
 type RunGetItem struct {
 	Label string
 	Icon  string
+	Fail  bool
 	ID    uuid.UUID
 	// Errors, set only for run rows, are the run's config/setup errors. When the
 	// run is selected they are shown beneath the workflow picker's title so a run
@@ -257,6 +259,8 @@ type RunGetItem struct {
 	// label, making it unmistakable beside a running job before it is picked.
 	Pending string
 }
+
+func (i RunGetItem) Failed() bool { return i.Fail }
 
 // RunGetError is a single run-level error (type + message) surfaced under the
 // workflow picker title.
@@ -283,6 +287,8 @@ type RunGetStepItem struct {
 	StepNum   int
 }
 
+func (i RunGetStepItem) Failed() bool { return i.Icon == "✗" || i.Icon == "!" }
+
 // RunGetTestItem is one selectable failed test: a display label, a status
 // symbol, and the test's message shown in the pager when the row is picked.
 type RunGetTestItem struct {
@@ -290,6 +296,8 @@ type RunGetTestItem struct {
 	Icon    string
 	Message string
 }
+
+func (RunGetTestItem) Failed() bool { return true }
 
 // RunGetArtifactItem is one artifact file a job produced: the path it was stored
 // under, the URL it can be fetched from, and the parallel execution that made it.
@@ -310,6 +318,8 @@ type RunGetExecution struct {
 	Index int
 	Steps []RunGetStepItem
 }
+
+func (e RunGetExecution) Failed() bool { return e.Icon == "✗" || e.Icon == "!" }
 
 // RunGetResult is the outcome of a completed RunGetFlowModel run, read via
 // Result() after tea.Program.Run() returns.
@@ -1237,7 +1247,7 @@ func (m RunGetFlowModel) onWorkflows(msg runGetWorkflowsMsg) (tea.Model, tea.Cmd
 		return m.quit(RunGetResult{Action: RunGetActionCancel, Err: msg.err})
 	}
 	m.workflows = msg.items
-	m.workflowCursor = 0
+	m.workflowCursor = nextFailedPickerOffset(m.workflows, 0, 1)
 	m.workflowSelect = m.newWorkflowSelect()
 	m.stage = runGetStageWorkflowSelect
 	return m, nil
@@ -1258,6 +1268,11 @@ func (m RunGetFlowModel) updateWorkflowSelect(msg tea.Msg) (tea.Model, tea.Cmd) 
 			m.stage = runGetStageLoadingWorkflows
 			m.loadingLabel = "Refreshing workflows"
 			return m, m.loadingCmd(m.cmdFetchWorkflows())
+		case key.Matches(k, bindNextFailed):
+			m.workflowCursor = m.workflowSelect.Selected()
+			m.workflowCursor += nextFailedPickerOffset(m.workflows, m.workflowCursor, 1)
+			m.workflowSelect = m.workflowSelect.WithCursor(m.workflowCursor)
+			return m, nil
 		case key.Matches(k, components.BindHelp):
 			return m.openHelp(runGetStageWorkflowSelect)
 		}
@@ -1286,9 +1301,34 @@ func (m RunGetFlowModel) onJobs(msg runGetJobsMsg) (tea.Model, tea.Cmd) {
 		return m.quit(RunGetResult{Action: RunGetActionCancel, Err: msg.err})
 	}
 	m.jobs = msg.items
+	m.jobCursor = nextFailedPickerOffset(m.jobs, 0, 1)
 	m.jobSelect = m.newJobSelect()
 	m.stage = runGetStageJobSelect
 	return m, nil
+}
+
+type failedPickerItem interface {
+	Failed() bool
+}
+
+// nextFailedPickerOffset returns the cursor offset to the next failed item, or
+// zero when there are none. Leading summary rows are skipped; from a summary row,
+// the search starts at the first item.
+func nextFailedPickerOffset[T failedPickerItem](items []T, cursor, leading int) int {
+	if len(items) == 0 {
+		return 0
+	}
+	current := cursor - leading
+	if current < 0 {
+		current = len(items) - 1
+	}
+	for distance := 1; distance <= len(items); distance++ {
+		idx := (current + distance) % len(items)
+		if items[idx].Failed() {
+			return leading + idx - cursor
+		}
+	}
+	return 0
 }
 
 // updateJobSelect handles the job picker. esc returns to the workflow picker;
@@ -1307,6 +1347,11 @@ func (m RunGetFlowModel) updateJobSelect(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.stage = runGetStageLoadingJobs
 			m.loadingLabel = "Refreshing jobs"
 			return m, m.loadingCmd(m.cmdFetchJobs())
+		case key.Matches(k, bindNextFailed):
+			m.jobCursor = m.jobSelect.Selected()
+			m.jobCursor += nextFailedPickerOffset(m.jobs, m.jobCursor, 1)
+			m.jobSelect = m.jobSelect.WithCursor(m.jobCursor)
+			return m, nil
 		case key.Matches(k, components.BindHelp):
 			return m.openHelp(runGetStageJobSelect)
 		}
@@ -1359,7 +1404,7 @@ func (m RunGetFlowModel) onExecutions(msg runGetExecutionsMsg) (tea.Model, tea.C
 		// Single execution: no execution picker, go straight to its steps.
 		return m.enterStepSelect(m.executions[0]), nil
 	default:
-		m.executionCursor = m.firstFailedExecutionCursor()
+		m.executionCursor = nextFailedPickerOffset(m.executions, 0, len(m.metaOptions()))
 		m.executionSelect = m.newExecutionSelect()
 		m.stage = runGetStageExecutionSelect
 		return m, nil
@@ -1415,6 +1460,11 @@ func (m RunGetFlowModel) updateTestSelect(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.stage = runGetStageLoadingTests
 			m.loadingLabel = "Refreshing failed tests"
 			return m, m.loadingCmd(m.cmdFetchTests())
+		case key.Matches(k, bindNextFailed):
+			m.testCursor = m.testSelect.Selected()
+			m.testCursor += nextFailedPickerOffset(m.tests, m.testCursor, 0)
+			m.testSelect = m.testSelect.WithCursor(m.testCursor)
+			return m, nil
 		case key.Matches(k, components.BindHelp):
 			return m.openHelp(runGetStageTestSelect)
 		}
@@ -1830,6 +1880,11 @@ func (m RunGetFlowModel) updateExecutionSelect(msg tea.Msg) (tea.Model, tea.Cmd)
 			m.stage = runGetStageLoadingExecutions
 			m.loadingLabel = "Refreshing steps"
 			return m, m.loadingCmd(m.cmdFetchExecutions())
+		case key.Matches(k, bindNextFailed):
+			m.executionCursor = m.executionSelect.Selected()
+			m.executionCursor += nextFailedPickerOffset(m.executions, m.executionCursor, len(m.metaOptions()))
+			m.executionSelect = m.executionSelect.WithCursor(m.executionCursor)
+			return m, nil
 		case key.Matches(k, components.BindHelp):
 			return m.openHelp(runGetStageExecutionSelect)
 		}
@@ -1877,6 +1932,11 @@ func (m RunGetFlowModel) updateStepSelect(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.stage = runGetStageLoadingExecutions
 			m.loadingLabel = "Refreshing steps"
 			return m, m.loadingCmd(m.cmdFetchExecutions())
+		case key.Matches(k, bindNextFailed):
+			m.stepCursor = m.stepSelect.Selected()
+			m.stepCursor += nextFailedPickerOffset(m.steps, m.stepCursor, m.stepMetaCount())
+			m.stepSelect = m.stepSelect.WithCursor(m.stepCursor)
+			return m, nil
 		case key.Matches(k, components.BindHelp):
 			return m.openHelp(runGetStageStepSelect)
 		}
@@ -2325,7 +2385,7 @@ func (m RunGetFlowModel) runSelectKeys() []key.Binding {
 // pickers, where esc goes back a step. It advertises the "?" help overlay when a
 // markdown renderer was supplied.
 func (m RunGetFlowModel) backKeys() []key.Binding {
-	keys := []key.Binding{components.BindMove, components.BindSelect, components.BindRefresh, components.BindBack}
+	keys := []key.Binding{components.BindMove, components.BindSelect, components.BindRefresh, components.BindBack, bindNextFailed}
 	if m.helpEnabled() {
 		keys = append(keys, components.BindHelp)
 	}
@@ -2412,6 +2472,8 @@ func (m RunGetFlowModel) newJobSelect() components.SelectModel {
 		WithHeight(m.height)
 }
 
+var bindNextFailed = key.NewBinding(key.WithKeys("f"), key.WithHelp("f", "next failed"))
+
 // jobLabels are the job picker's rows: the job name, with the status of a job that
 // has not started appended — "deploy (queued)". The ○/● glyph difference alone is
 // easy to miss, and picking such a job leads to a job report rather than steps, so
@@ -2458,18 +2520,6 @@ func (m RunGetFlowModel) newExecutionSelect() components.SelectModel {
 		WithHeight(m.height)
 }
 
-// firstFailedExecutionCursor returns the picker index of the first failed/errored
-// execution (offset past the leading summary options), so the cursor lands on
-// the likely target. Falls back to the first summary option when none failed.
-func (m RunGetFlowModel) firstFailedExecutionCursor() int {
-	for i, e := range m.executions {
-		if e.Icon == "✗" || e.Icon == "!" {
-			return i + len(m.metaOptions())
-		}
-	}
-	return 0
-}
-
 func (m RunGetFlowModel) newStepSelect() components.SelectModel {
 	meta := m.stepMetaCount()
 	labels := make([]string, 0, len(m.steps)+meta)
@@ -2488,7 +2538,7 @@ func (m RunGetFlowModel) newStepSelect() components.SelectModel {
 	// otherwise land on the first failed step.
 	cursor := m.stepCursor
 	if cursor < 0 {
-		cursor = m.firstFailedStepCursor()
+		cursor = nextFailedPickerOffset(m.steps, 0, meta)
 	}
 	return components.NewSelectModel("Select a step", labels).
 		WithIcons(icons).
@@ -2585,19 +2635,6 @@ func (m RunGetFlowModel) stepMetaCount() int {
 		return 0
 	}
 	return len(m.metaOptions())
-}
-
-// firstFailedStepCursor returns the picker index of the first failed/errored
-// step (offset past any leading summary options), so the cursor lands on the
-// likely target. Falls back to the first option when none failed.
-func (m RunGetFlowModel) firstFailedStepCursor() int {
-	off := m.stepMetaCount()
-	for i, s := range m.steps {
-		if s.Icon == "✗" || s.Icon == "!" {
-			return i + off
-		}
-	}
-	return 0
 }
 
 // metaIcon is the glyph for the leading summary option, dimmed when color is on

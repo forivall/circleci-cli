@@ -360,6 +360,21 @@ func PhaseOutcomeSymbol(phase, outcome, currentOutcome string) string {
 	}
 }
 
+func PhaseFailed(phase, outcome, currentOutcome string) bool {
+	switch phase {
+	case PhaseStarted, PhaseEnded:
+		status := outcome
+		if status == "" {
+			status = currentOutcome
+		}
+		switch status {
+		case "failed", "timedout", "errored", "infrastructure_fail":
+			return true
+		}
+	}
+	return false
+}
+
 // outcomeSymbol maps a terminal outcome to a plain Unicode glyph, the
 // emoji-free counterpart of outcomeParts. Unknown outcomes fall back to a
 // neutral bullet.
