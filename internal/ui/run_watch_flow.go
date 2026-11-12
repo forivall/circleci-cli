@@ -609,13 +609,7 @@ func (m RunWatchFlowModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.result.RerunWfID = m.failedWorkflowID()
 			return m.quit()
 		}
-		if m.result.State.Outcome == "failed" {
-			m.result.AutoRerun = (m.result.AutoRerun + 1) % 3
-		} else if m.result.AutoRerun == AutoRerunOff {
-			m.result.AutoRerun = AutoRerunOnce
-		} else {
-			m.result.AutoRerun = AutoRerunOff
-		}
+		m.result.AutoRerun = (m.result.AutoRerun + 1) % 3
 		return m, nil
 	case key.Matches(msg, components.BindFailed):
 		m.steps = m.state.FailedSteps()
