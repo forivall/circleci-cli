@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"io"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/MakeNowJust/heredoc"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -35,9 +36,11 @@ import (
 
 	clierrors "github.com/CircleCI-Public/circleci-cli/clikit/errors"
 	"github.com/CircleCI-Public/circleci-cli/clikit/iostream"
+	"github.com/CircleCI-Public/circleci-cli/clikit/ui/theme"
 	"github.com/CircleCI-Public/circleci-cli/internal/apiclient"
 	"github.com/CircleCI-Public/circleci-cli/internal/cmdutil"
 	"github.com/CircleCI-Public/circleci-cli/internal/termrender"
+	"github.com/CircleCI-Public/circleci-cli/internal/ui"
 )
 
 func newOutputGetCmd() *cobra.Command {
@@ -46,6 +49,7 @@ func newOutputGetCmd() *cobra.Command {
 		stepNum   int
 		stripANSI bool
 		condensed bool
+		failed bool
 	)
 
 	cmd := &cobra.Command{
@@ -55,7 +59,7 @@ func newOutputGetCmd() *cobra.Command {
 			"help:arguments": heredoc.Docf(`
 				%[1]s<job-id>%[1]s is the UUID of the job whose step output to fetch. Job UUIDs
 				are shown in the output of %[1]scircleci workflow get%[1]s and %[1]scircleci job get%[1]s.
-				Use %[1]s--step-num%[1]s to select which step's output to read.
+				Use %[1]s--step-num%[1]s to select a step, or %[1]s--failed%[1]s to select failed step(s).
 			`, "`"),
 		},
 		Long: heredoc.Doc(`
@@ -78,13 +82,16 @@ func newOutputGetCmd() *cobra.Command {
 
 			# Pipe condensed output to an AI CLI tool
 			$ circleci job output get 8e50c384-0083-43d0-bc8f-93f0db589d6b --step-num 3 --condensed | llm "Why did this fail?"
+
+			# Choose a failed step interactively
+			$ circleci job output get 8e50c384-0083-43d0-bc8f-93f0db589d6b --failed
 		`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cliErr := cmdutil.RequireArgs(args, "job-id"); cliErr != nil {
 				return cliErr
 			}
-			if !cmd.Flags().Changed("step-num") {
+			if !failed && !cmd.Flags().Changed("step-num") {
 				return cmdutil.RequireFlag("step-num")
 			}
 			jobID, err := uuid.Parse(args[0])
@@ -108,6 +115,9 @@ func newOutputGetCmd() *cobra.Command {
 			if cmd.Flags().Changed("strip-ansi") {
 				strip = stripANSI
 			}
+			if failed {
+				return runOutputGetSelectFailed(ctx, client, jobID, strip)
+			}
 			return runOutputGet(ctx, client, jobID, execution, stepNum, strip)
 		},
 	}
@@ -116,8 +126,35 @@ func newOutputGetCmd() *cobra.Command {
 	cmd.Flags().IntVar(&stepNum, "step-num", 0, "Step number whose output to fetch (required)")
 	cmd.Flags().BoolVar(&stripANSI, "strip-ansi", false, "Force (or with =false, disable) ANSI stripping; defaults to stripping only when not a terminal")
 	cmd.Flags().BoolVar(&condensed, "condensed", false, "Fetch error-relevant lines only, filtered server-side (experimental)")
+	cmd.Flags().BoolVar(&failed, "failed", false, "Select a failed step interactively")
 
 	return cmd
+}
+
+func runOutputGetSelectFailed(ctx context.Context, client *apiclient.Client, jobID uuid.UUID, strip bool) error {
+	job, err := client.GetJobV3(ctx, jobID)
+	if err != nil {
+		return cmdutil.APIErr(err, jobID.String(), "job.not_found", "No job found for %q.")
+	}
+	steps := ui.FailedSteps([]apiclient.JobV3{*job})
+	if len(steps) == 0 {
+		return fmt.Errorf("job %s has no failed steps", jobID)
+	}
+	if len(steps) == 1 {
+		return runOutputGet(ctx, client, jobID, steps[0].Execution, steps[0].StepNum, strip)
+	}
+	model := ui.NewFailedStepMenu(steps, 0, theme.PlainPalette())
+	final, err := tea.NewProgram(model,
+		tea.WithContext(ctx), tea.WithInput(iostream.In(ctx)), tea.WithOutput(iostream.Err(ctx))).Run()
+	if err != nil {
+		return err
+	}
+	menu := final.(ui.FailedStepMenu)
+	if menu.Dismissed() || !menu.Done() {
+		return nil
+	}
+	selected := menu.Selected()
+	return runOutputGet(ctx, client, jobID, selected.Execution, selected.StepNum, strip)
 }
 
 // OutputGet renders a job step's stdout/stderr exactly as "circleci job output

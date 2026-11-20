@@ -41,6 +41,7 @@ import (
 
 	"github.com/CircleCI-Public/circleci-cli/clikit/ui/components"
 	"github.com/CircleCI-Public/circleci-cli/clikit/ui/theme"
+	"github.com/CircleCI-Public/circleci-cli/internal/apiclient"
 )
 
 // Poll cadence for the watch flow. The wait starts at five seconds and backs
@@ -156,14 +157,6 @@ type RunWatchStep struct {
 	EndedAt   *time.Time
 }
 
-// RunWatchFailedStep identifies a failed step whose output can be displayed.
-type RunWatchFailedStep struct {
-	JobID    uuid.UUID
-	JobName  string
-	Step     RunWatchStep
-	Parallel bool
-}
-
 // RunWatchWorkflow is one workflow row and the job rows nested under it. ID is
 // not drawn. URL and the timings mean what they do on RunWatchJob; a workflow
 // that has not ended has no EndedAt, and one that has not started has neither.
@@ -210,6 +203,8 @@ type RunWatchState struct {
 	Errors    []RunWatchError
 	Warnings  []RunWatchWarning
 	Done      bool
+
+	JobDetails []apiclient.JobV3
 
 	// AllWorkflowsEnded reports that every workflow the run has produced so far
 	// has reached a terminal phase — true of a dynamic-config run waiting on its
@@ -424,8 +419,7 @@ type RunWatchFlowModel struct {
 	done   bool
 	result RunWatchResult
 	inMenu bool
-	menu   components.SelectModel
-	steps  []RunWatchFailedStep
+	menu   FailedStepMenu
 	busy   bool
 }
 
@@ -493,7 +487,7 @@ func (m RunWatchFlowModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		if m.inMenu {
 			updated, cmd := m.menu.Update(msg)
-			m.menu = updated.(components.SelectModel)
+			m.menu = updated.(FailedStepMenu)
 			return m, cmd
 		}
 		return m, nil
@@ -574,20 +568,20 @@ func (m RunWatchFlowModel) waitExpired() bool {
 // watch for a successful run.
 func (m RunWatchFlowModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.inMenu {
-		if key.Matches(msg, components.KeyEsc, components.BindQuit) {
-			m.inMenu = false
-			return m, nil
-		}
 		if key.Matches(msg, components.KeyCtrlC) {
 			m.result.Cancelled = true
 			return m.quit()
 		}
 		updated, cmd := m.menu.Update(msg)
-		m.menu = updated.(components.SelectModel)
+		m.menu = updated.(FailedStepMenu)
+		if m.menu.Dismissed() {
+			m.inMenu = false
+			return m, nil
+		}
 		if !m.menu.Done() {
 			return m, cmd
 		}
-		return m, m.cmdStepOutput(m.steps[m.menu.Selected()])
+		return m, m.cmdStepOutput(m.menu.Selected())
 	}
 	switch {
 	case key.Matches(msg, components.KeyCtrlC, components.KeyEsc, components.BindQuit):
@@ -612,24 +606,13 @@ func (m RunWatchFlowModel) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.result.AutoRerun = (m.result.AutoRerun + 1) % 3
 		return m, nil
 	case key.Matches(msg, components.BindFailed):
-		m.steps = m.state.FailedSteps()
-		if len(m.steps) == 1 {
-			return m, m.cmdStepOutput(m.steps[0])
+		steps := FailedSteps(m.state.JobDetails)
+		if len(steps) == 1 {
+			return m, m.cmdStepOutput(steps[0])
 		}
-		if len(m.steps) > 1 {
+		if len(steps) > 1 {
 			m.inMenu = true
-			labels := make([]string, len(m.steps))
-			icons := make([]string, len(m.steps))
-			for i, step := range m.steps {
-				labels[i] = fmt.Sprintf("%s — %s (#%d)", step.JobName, step.Step.Name, step.Step.StepNum)
-				if step.Parallel {
-					labels[i] = fmt.Sprintf("%s — %s (#%d, execution %d)", step.JobName, step.Step.Name, step.Step.StepNum, step.Step.Execution)
-				}
-				icons[i] = m.palette.StatusText("✗", "✗")
-			}
-			m.menu = components.NewSelectModel("Select a failed step", labels).
-				WithIcons(icons).
-				WithHeight(m.height)
+			m.menu = NewFailedStepMenu(steps, m.height, m.palette)
 		}
 		return m, nil
 	case key.Matches(msg, components.KeyUp, components.KeyDown):
@@ -664,16 +647,16 @@ func (m RunWatchFlowModel) tableViewportHeight() int {
 	return max(0, m.height-reserved)
 }
 
-func (m RunWatchFlowModel) cmdStepOutput(step RunWatchFailedStep) tea.Cmd {
+func (m RunWatchFlowModel) cmdStepOutput(step FailedStepOption) tea.Cmd {
 	return func() tea.Msg {
 		if m.opts.FetchStepOutput == nil {
 			return runWatchStepOutputMsg{err: errors.New("step output is unavailable")}
 		}
-		out, err := m.opts.FetchStepOutput(m.ctx, step.JobID, step.Step.Execution, step.Step.StepNum)
+		out, err := m.opts.FetchStepOutput(m.ctx, step.JobID, step.Execution, step.StepNum)
 		if err == nil {
-			command := fmt.Sprintf("# circleci job output get %s --step-num %d", step.JobID, step.Step.StepNum)
-			if step.Parallel || step.Step.Execution != 0 {
-				command += fmt.Sprintf(" --execution %d", step.Step.Execution)
+			command := fmt.Sprintf("# circleci job output get %s --step-num %d", step.JobID, step.StepNum)
+			if step.Parallel || step.Execution != 0 {
+				command += fmt.Sprintf(" --execution %d", step.Execution)
 			}
 			out = command + "\n" + out
 		}
@@ -681,37 +664,17 @@ func (m RunWatchFlowModel) cmdStepOutput(step RunWatchFailedStep) tea.Cmd {
 	}
 }
 
-func (s RunWatchState) FailedSteps() []RunWatchFailedStep {
-	var out []RunWatchFailedStep
+func (s RunWatchState) hasFailedSteps() bool {
 	for _, wf := range s.Workflows {
 		for _, job := range wf.Jobs {
-			parallel := false
-			for _, step := range job.Steps {
-				if step.Execution != 0 {
-					parallel = true
-					break
-				}
-			}
-
 			for _, step := range job.Steps {
 				if IsFailedStepStatus(step.Status) {
-					out = append(out, RunWatchFailedStep{JobID: job.ID, JobName: job.Name, Step: step, Parallel: parallel})
+					return true
 				}
 			}
 		}
 	}
-	return out
-}
-
-// IsFailedStepStatus reports whether a terminal step status represents a
-// failure, including failures reported as timeouts or infrastructure errors.
-func IsFailedStepStatus(status string) bool {
-	switch status {
-	case "failed", "timedout", "errored", "infrastructure_fail":
-		return true
-	default:
-		return false
-	}
+	return false
 }
 
 // beginPoll marks a fetch as in flight — the countdown has nothing left to count
@@ -1048,7 +1011,7 @@ func (m RunWatchFlowModel) footer() string {
 		autoRerun = " · auto-rerun on"
 	}
 	keys := runWatchKeys
-	if len(m.state.FailedSteps()) > 0 {
+	if m.state.hasFailedSteps() {
 		keys = append([]key.Binding{components.BindFailed}, keys...)
 	}
 	return m.line("  "+m.spinnerPrefix()+

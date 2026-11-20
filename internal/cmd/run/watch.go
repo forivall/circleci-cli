@@ -487,6 +487,7 @@ func watchUntilDone(ctx context.Context, client *apiclient.Client, runID uuid.UU
 func watchState(state runGetOutput, appURL string) ui.RunWatchState {
 	out := ui.RunWatchState{
 		Workflows:         make([]ui.RunWatchWorkflow, 0, len(state.Workflows)),
+		JobDetails:        make([]apiclient.JobV3, 0),
 		Errors:            watchErrors(state.Errors),
 		Warnings:          watchWarnings(state.Warnings),
 		Done:              runEnded(state),
@@ -511,7 +512,10 @@ func watchState(state runGetOutput, appURL string) ui.RunWatchState {
 			out.MaxWorkflowNameLength = nameLen
 		}
 		for _, j := range wf.Jobs {
-			job :=  ui.RunWatchJob{
+			if j.detail != nil {
+				out.JobDetails = append(out.JobDetails, *j.detail)
+			}
+			job := ui.RunWatchJob{
 				ID:        j.ID,
 				Name:      j.Name,
 				Symbol:    apiclient.PhaseOutcomeSymbol(j.Phase, j.Outcome, j.CurrentOutcome),
@@ -650,6 +654,7 @@ func fetchWatchState(ctx context.Context, client *apiclient.Client, runID uuid.U
 					// endpoint must not stop the run watch.
 					return nil
 				}
+				job.detail = detail
 				job.runsTotal = len(detail.Executions)
 				for _, execution := range detail.Executions {
 					var runningStep, lastNamedStep *apiclient.JobV3Step

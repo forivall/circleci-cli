@@ -153,6 +153,9 @@ func FailureReport(ctx context.Context, client *apiclient.Client, r *apiclient.R
 					} else {
 						fmt.Fprintf(&out, "#### step %d: %s\n\n", step.Num, step.Name)
 					}
+					// Include the command that fetches this step's complete execution
+					// output. --execution is only needed for parallel jobs after the
+					// first execution; execution 0 is the command's default.
 					fmt.Fprintf(&out, "Run `circleci job output get %s --step-num %d", j.ID, step.Num)
 					if fe.exec.Index != 0 {
 						fmt.Fprintf(&out, " --execution %d", fe.exec.Index)

@@ -236,6 +236,7 @@ type jobOutput struct {
 	runsDone  int
 	runsTotal int
 	steps     []ui.RunWatchStep
+	detail    *apiclient.JobV3
 }
 
 // failed reports whether the job ended in failure; see WorkflowJobV3.Failed.
