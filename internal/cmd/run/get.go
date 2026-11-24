@@ -561,6 +561,11 @@ func runGetInteractive(ctx context.Context, client *apiclient.Client, projectSlu
 	}
 
 	res := final.(ui.RunGetFlowModel).Result()
+	if len(res.Output) > 0 {
+		if _, err := iostream.Out(ctx).Write(res.Output); err != nil {
+			return err
+		}
+	}
 	if res.Err != nil {
 		return res.Err
 	}

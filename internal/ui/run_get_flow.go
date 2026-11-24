@@ -64,6 +64,7 @@ var stepPagerKeys = []key.Binding{
 	components.BindTopBottom,
 	components.BindSearch,
 	components.BindBack,
+	components.BindQuit,
 }
 
 // runGetHelpMarkdown is the content of the "?" keyboard-shortcut overlay offered
@@ -77,6 +78,7 @@ var runGetHelpMarkdown = `# Keyboard shortcuts
 | --- | --- |
 | ` + "`esc`" + ` | Go back to the previous screen (quit from the first one) |
 | ` + "`ctrl+c`" + ` | Quit the app immediately |
+| ` + "`q`" + ` | Quit the app immediately. Dump contents of output when in pager |
 
 ## Moving around a picker
 
@@ -331,6 +333,8 @@ type RunGetResult struct {
 	// Err is set when a mid-flow fetch (workflows, jobs or steps) failed; Action
 	// is RunGetActionCancel in that case.
 	Err error
+	// Output is any content to write after the interactive flow exits.
+	Output []byte
 }
 
 // RunGetFlowOptions configures a RunGetFlowModel. The fetch callbacks keep this
@@ -987,6 +991,13 @@ func (m RunGetFlowModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // separate from Update so that method stays a readable message router as the
 // stage set grows.
 func (m RunGetFlowModel) updateStage(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if k, ok := msg.(tea.KeyPressMsg); ok && key.Matches(k, components.BindQuit) {
+		res := RunGetResult{Action: RunGetActionCancel}
+		if m.stage == runGetStageStepPager {
+			res.Output = append([]byte(nil), m.pagerBuf...)
+		}
+		return m.quit(res)
+	}
 	switch m.stage {
 	case runGetStageRunSelect:
 		return m.updateRunSelect(msg)
