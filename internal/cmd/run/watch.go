@@ -102,9 +102,6 @@ func newWatchCmd() *cobra.Command {
 			# Watch by UUID (e.g. from 'run list --json')
 			$ circleci run watch 5034460f-c7c4-4c43-9457-de07e2029e7b
 
-			# Watch with a longer timeout
-			$ circleci run watch --timeout 30m
-
 			# Exit as soon as any job fails
 			$ circleci run watch --failfast
 		`),

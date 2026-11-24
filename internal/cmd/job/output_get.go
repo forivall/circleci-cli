@@ -77,14 +77,8 @@ func newOutputGetCmd() *cobra.Command {
 			# Get the output of step 3 from the second parallel execution
 			$ circleci job output get 8e50c384-0083-43d0-bc8f-93f0db589d6b --step-num 3 --execution 1
 
-			# Pipe the output to a file
-			$ circleci job output get 8e50c384-0083-43d0-bc8f-93f0db589d6b --step-num 3 > step.log
-
 			# Pipe condensed output to an AI CLI tool
 			$ circleci job output get 8e50c384-0083-43d0-bc8f-93f0db589d6b --step-num 3 --condensed | llm "Why did this fail?"
-
-			# Choose a failed step interactively
-			$ circleci job output get 8e50c384-0083-43d0-bc8f-93f0db589d6b --failed
 		`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
