@@ -20,6 +20,7 @@ When omitted, the latest run for the current branch is watched.
 | `--failfast`          | Exit as soon as any job fails, without waiting for the rest of the run |
 | `--nofail`            | Keep the interactive watch open after failure to rerun failed jobs     |
 | `--project string`    | Project slug (e.g. gh/org/repo); defaults to git remote                |
+| `--rerun string`      | Automatically rerun failed jobs. Usage: --rerun=[true\|false\|once]    |
 | `--sha string`        | Watch run for this commit SHA; polls up to 2m if not yet created       |
 | `--timeout duration`  | Maximum time to wait for run completion (default 30m0s)                |
 
@@ -33,8 +34,6 @@ Global flags: `-c, --config`, `--debug`, `--no-color`, `-q, --quiet` — see `ci
   `git push && circleci run watch --sha $(git rev-parse HEAD)`
 - Watch by UUID (e.g. from 'run list --json'): 
   `circleci run watch 5034460f-c7c4-4c43-9457-de07e2029e7b`
-- Watch with a longer timeout: 
-  `circleci run watch --timeout 30m`
 - Exit as soon as any job fails: 
   `circleci run watch --failfast`
 
