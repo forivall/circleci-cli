@@ -70,6 +70,7 @@ func newWatchCmd() *cobra.Command {
 		failFast    bool
 		noFail      bool
 		all         bool
+		rerun       string
 	)
 
 	cmd := &cobra.Command{
@@ -109,12 +110,22 @@ func newWatchCmd() *cobra.Command {
 		`),
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			autoRerun := ui.AutoRerunOff
+			switch rerun {
+			case "", "false":
+			case "true":
+				autoRerun = ui.AutoRerunOn
+			case "once":
+				autoRerun = ui.AutoRerunOnce
+			default:
+				return fmt.Errorf("invalid value %q for --rerun: must be true, false, or once", rerun)
+			}
 			ctx := cmd.Context()
 			client, err := cmdutil.LoadClient(ctx)
 			if err != nil {
 				return err
 			}
-			return runWatch(ctx, client, args, projectSlug, branch, sha, timeout, failFast, noFail, all)
+			return runWatch(ctx, client, args, projectSlug, branch, sha, timeout, failFast, noFail, all, autoRerun)
 		},
 	}
 
@@ -125,11 +136,13 @@ func newWatchCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&failFast, "failfast", false, "Exit as soon as any job fails, without waiting for the rest of the run")
 	cmd.Flags().BoolVar(&noFail, "nofail", false, "Keep the interactive watch open after failure to rerun failed jobs")
 	cmd.Flags().BoolVar(&all, "all", false, "Show all workflows, including completed reruns")
+	cmd.Flags().StringVar(&rerun, "rerun", "", "Automatically rerun failed jobs. Usage: --rerun=[true|false|once]")
+	cmd.Flags().Lookup("rerun").NoOptDefVal = "true"
 
 	return cmd
 }
 
-func runWatch(ctx context.Context, client *apiclient.Client, args []string, projectSlug, branch, sha string, timeout time.Duration, failFast, noFail, all bool) error {
+func runWatch(ctx context.Context, client *apiclient.Client, args []string, projectSlug, branch, sha string, timeout time.Duration, failFast, noFail, all bool, autoRerun ui.AutoRerunMode) error {
 	var (
 		id  uuid.UUID
 		err error
@@ -212,7 +225,7 @@ func runWatch(ctx context.Context, client *apiclient.Client, args []string, proj
 	// header. Everywhere else — piped, redirected, or CI — the run is announced on
 	// one line and progress is reported a line at a time.
 	if iostream.IsInteractive(ctx) {
-		return watchInteractive(ctx, client, r.ID, displayBranch, timeout, failFast, noFail, all, ui.AutoRerunOff)
+		return watchInteractive(ctx, client, r.ID, displayBranch, timeout, failFast, noFail, all, autoRerun)
 	}
 
 	iostream.ErrPrintf(ctx, "Watching run %s (%s)\n\n", r.ID, displayBranch)
