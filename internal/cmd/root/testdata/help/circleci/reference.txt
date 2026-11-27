@@ -1010,6 +1010,7 @@ Exit codes: 0=success, 1=failed, 6=cancelled, 7=config error, 8=timed out.
 | `--project string`    | Project slug (e.g. gh/org/repo); defaults to git remote                |
 | `--rerun string`      | Automatically rerun failed jobs. Usage: --rerun=[true\|false\|once]    |
 | `--sha string`        | Watch run for this commit SHA; polls up to 2m if not yet created       |
+| `--tag string`        | Watch the latest run for this Git tag                                  |
 | `--timeout duration`  | Maximum time to wait for run completion (default 30m0s)                |
 
 

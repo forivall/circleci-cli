@@ -66,6 +66,7 @@ func newWatchCmd() *cobra.Command {
 		projectSlug string
 		branch      string
 		sha         string
+		tag         string
 		timeout     time.Duration
 		failFast    bool
 		noFail      bool
@@ -122,13 +123,14 @@ func newWatchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return runWatch(ctx, client, args, projectSlug, branch, sha, timeout, failFast, noFail, all, autoRerun)
+			return runWatch(ctx, client, args, projectSlug, branch, sha, tag, timeout, failFast, noFail, all, autoRerun)
 		},
 	}
 
 	cmd.Flags().StringVar(&projectSlug, "project", "", "Project slug (e.g. gh/org/repo); defaults to git remote")
 	cmd.Flags().StringVarP(&branch, "branch", "b", "", "Branch to watch (defaults to current branch)")
 	cmd.Flags().StringVar(&sha, "sha", "", "Watch run for this commit SHA; polls up to 2m if not yet created")
+	cmd.Flags().StringVar(&tag, "tag", "", "Watch the latest run for this Git tag")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Minute, "Maximum time to wait for run completion")
 	cmd.Flags().BoolVar(&failFast, "failfast", false, "Exit as soon as any job fails, without waiting for the rest of the run")
 	cmd.Flags().BoolVar(&noFail, "nofail", false, "Keep the interactive watch open after failure to rerun failed jobs")
@@ -139,7 +141,7 @@ func newWatchCmd() *cobra.Command {
 	return cmd
 }
 
-func runWatch(ctx context.Context, client *apiclient.Client, args []string, projectSlug, branch, sha string, timeout time.Duration, failFast, noFail, all bool, autoRerun ui.AutoRerunMode) error {
+func runWatch(ctx context.Context, client *apiclient.Client, args []string, projectSlug, branch, sha, tag string, timeout time.Duration, failFast, noFail, all bool, autoRerun ui.AutoRerunMode) error {
 	var (
 		id  uuid.UUID
 		err error
@@ -150,7 +152,7 @@ func runWatch(ctx context.Context, client *apiclient.Client, args []string, proj
 		isUUID = err == nil
 	}
 
-	needsGit := !isUUID && (projectSlug == "" || (branch == "" && sha == "" && len(args) == 0))
+	needsGit := !isUUID && (projectSlug == "" || (branch == "" && sha == "" && tag == "" && len(args) == 0))
 	if needsGit {
 		info, err := gitremote.Detect()
 		if err != nil {
@@ -190,6 +192,27 @@ func runWatch(ctx context.Context, client *apiclient.Client, args []string, proj
 		if err != nil {
 			return err
 		}
+
+	case tag != "":
+		proj, pErr := client.GetProjectBySlug(ctx, projectSlug)
+		if pErr != nil {
+			return apiErr(pErr, projectSlug)
+		}
+		now := time.Now().UTC()
+		runs, sErr := client.SearchRunsV3(ctx, apiclient.RunSearchParams{
+			ProjectIDs: []string{proj.ID.String()},
+			From:       now.AddDate(0, 0, -90),
+			To:         now,
+			Filter:     fmt.Sprintf("pipeline.git.tag == %q", tag),
+			Limit:      1,
+		})
+		if sErr != nil {
+			return apiErr(sErr, fmt.Sprintf("%s tag %s", projectSlug, tag))
+		}
+		if len(runs) == 0 {
+			return apiErr(fmt.Errorf("no runs found"), fmt.Sprintf("%s tag %s", projectSlug, tag))
+		}
+		r = &runs[0]
 
 	default:
 		proj, pErr := client.GetProjectBySlug(ctx, projectSlug)
